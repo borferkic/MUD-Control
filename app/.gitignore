@@ -5,4 +5,5 @@ src-tauri/gen/
 *.log
 src-tauri/resources/scripts/
 src-tauri/resources/kit/
+src-tauri/resources/engine/
 src-tauri/resources/rdpwrap.ini

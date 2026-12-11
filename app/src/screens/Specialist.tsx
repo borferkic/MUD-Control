@@ -59,7 +59,8 @@ export function Specialist({ onHide }: { onHide: () => void }) {
             [t('spec.ini'), tech ? t(tech.iniSupported ? 'spec.iniOk' : 'spec.iniNo') : undefined],
             ['Windows', tech?.windowsVersion],
             [t('spec.service'), tech ? t(tech.serviceRunning ? 'spec.running' : 'spec.stopped') : undefined],
-            ['RDP Wrapper', tech ? t(tech.wrapperLoaded ? 'spec.loaded' : 'spec.notLoaded') : undefined],
+            [t('spec.engine'), tech ? t(tech.engine === 'mud' ? 'spec.engineMud' : tech.engine === 'legacy' ? 'spec.engineLegacy'
+              : tech.wrapperLoaded ? 'spec.loaded' : 'spec.notLoaded') : undefined],
             [t('spec.profile'), tech?.profile],
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg bg-side px-2.5 py-1.5">
@@ -144,9 +145,15 @@ export function Specialist({ onHide }: { onHide: () => void }) {
 
       <Group n={6} title={t('spec.g6')} t="orange">
         <div className="rounded-xl border px-3.5 py-1" style={{ borderColor: 'color-mix(in srgb, var(--er) 45%, transparent)', background: 'color-mix(in srgb, var(--er) 6%, transparent)' }}>
-          <Row title={t('spec.reinstall')} hint={t('spec.reinstallHint')}>
-            <Button tone="orange" icon={IconPackage} disabled={busy === 're'} onClick={() => setDanger('reinstall')}>{t('spec.reinstallBtn')}</Button>
-          </Row>
+          {tech?.engine === 'legacy' ? (
+            <Row title={t('spec.migrate')} hint={t('spec.migrateHint')}>
+              <Button tone="orange" lit icon={IconPackage} disabled={busy === 're'} onClick={() => setDanger('reinstall')}>{t('spec.migrateBtn')}</Button>
+            </Row>
+          ) : (
+            <Row title={t('spec.reinstall')} hint={t('spec.reinstallHint')}>
+              <Button tone="orange" icon={IconPackage} disabled={busy === 're'} onClick={() => setDanger('reinstall')}>{t('spec.reinstallBtn')}</Button>
+            </Row>
+          )}
           <Row title={t('spec.uninstall')} hint={t('spec.uninstallHint')}>
             <Button tone="er" icon={IconTrash} disabled={busy === 'un'} onClick={() => setDanger('uninstall')}>{t('spec.uninstallBtn')}</Button>
           </Row>
@@ -159,7 +166,7 @@ export function Specialist({ onHide }: { onHide: () => void }) {
         action={t(danger === 'uninstall' ? 'spec.uninstallBtn' : danger === 'reinstall' ? 'spec.reinstallBtn' : 'spec.generate')}
         onConfirm={() => {
           if (danger === 'uninstall') run('un', api.uninstall, t('spec.uninstalled'))
-          else if (danger === 'reinstall') run('re', api.reinstall, t('spec.reinstalled'))
+          else if (danger === 'reinstall') run('re', api.reinstall, t(tech?.engine === 'legacy' ? 'spec.migrated' : 'spec.reinstalled'))
           else run('off', api.generateOffsets, t('spec.generated'))
         }} />
       <Prompt open={newProfile} onOpenChange={setNewProfile} title={t('spec.newTitle')} label={t('spec.newLabel')}

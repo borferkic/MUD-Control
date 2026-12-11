@@ -65,11 +65,20 @@ The app follows the Windows light or dark theme, uses the Synthwave '84 palette,
 
 1. Download `MUD-Control_x.y.z_x64-setup.exe` from the [latest release](https://github.com/borferkic/MUD-Control/releases/latest).
 2. Run it from an administrator account. The installer includes everything and doesn't need Internet.
-3. Open **MUD Control** and press **Install** on the home screen to set up RDP Wrapper.
+3. Open **MUD Control** and press **Install** on the home screen to set up the multi-session engine.
+
+Since 2.3.0 the engine is built into MUD Control: nothing else gets installed. It lives in
+`C:\Program Files\MUD Control\engine` (`mudwrap.dll`, `rdpwrap.ini` and the offset generator)
+and an app update never touches it. On a computer that still has a separate RDP Wrapper,
+**Specialist options → Installation → Replace** switches to the built-in engine, keeps the
+offsets that already work and removes `C:\Program Files\RDP Wrapper`.
+
+When Windows Update changes `termsrv.dll`, the automatic repair tries, in order: the data bundled
+with the app, the public INI files, and generating offsets on the computer itself.
 
 > [!WARNING]
-> **Antivirus.** Microsoft Defender often flags `rdpwrap.dll` as a *HackTool*. Setup asks to add
-> an exclusion only for `C:\Program Files\RDP Wrapper`. Weigh the risk first.
+> **Antivirus.** Microsoft Defender often flags the engine DLL as a *HackTool*. Setup adds an
+> exclusion only for `C:\Program Files\MUD Control\engine`. Weigh the risk first.
 
 ## How to use it
 
@@ -202,11 +211,20 @@ La app sigue el tema claro u oscuro de Windows, con la paleta Synthwave '84, y e
 
 1. Descarga `MUD-Control_x.y.z_x64-setup.exe` de la [última versión](https://github.com/borferkic/MUD-Control/releases/latest).
 2. Ejecútalo con una cuenta de administrador. El instalador incluye todo lo necesario y no pide Internet.
-3. Abre **MUD Control** y pulsa **Instalar** en Inicio para instalar RDP Wrapper.
+3. Abre **MUD Control** y pulsa **Instalar** en Inicio para instalar el motor de multisesión.
+
+Desde la 2.3.0 el motor viene integrado en MUD Control: no se instala nada más. Vive en
+`C:\Program Files\MUD Control\engine` (`mudwrap.dll`, `rdpwrap.ini` y el generador de offsets)
+y una actualización de la app nunca lo toca. En un equipo que todavía tiene RDP Wrapper aparte,
+**Opciones para especialistas → Instalación → Reemplazar** pasa al motor integrado, conserva los
+offsets que ya funcionan y borra `C:\Program Files\RDP Wrapper`.
+
+Cuando Windows Update cambia `termsrv.dll`, la reparación automática prueba en orden: los datos
+que trae la app, los INI públicos y generar los offsets en el propio equipo.
 
 > [!WARNING]
-> **Antivirus.** Microsoft Defender suele marcar `rdpwrap.dll` como *HackTool*. La instalación
-> pide agregar una exclusión solo para `C:\Program Files\RDP Wrapper`. Evalúa el riesgo antes.
+> **Antivirus.** Microsoft Defender suele marcar la DLL del motor como *HackTool*. La instalación
+> agrega una exclusión solo para `C:\Program Files\MUD Control\engine`. Evalúa el riesgo antes.
 
 ### Cómo se usa
 

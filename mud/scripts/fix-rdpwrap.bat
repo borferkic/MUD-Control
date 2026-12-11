@@ -1,6 +1,8 @@
 @echo off
 :: ============================================================================
-::  fix-rdpwrap.bat  -  Repara RDP Wrapper cuando Windows Update cambia termsrv.dll
+::  fix-rdpwrap.bat  -  Repara la multisesion cuando Windows Update cambia termsrv.dll
+::  Trabaja con el motor que use TermService: el integrado de MUD Control
+::  (C:\Program Files\MUD Control\engine\mudwrap.dll) o un RDP Wrapper anterior.
 ::
 ::  Uso:   fix-rdpwrap.bat            (interactivo)
 ::         fix-rdpwrap.bat /silent    (sin pausas, para tarea programada)
@@ -14,11 +16,13 @@
 ::   2. Si rdpwrap.ini ya tiene esa version -> solo reinicia el servicio y verifica.
 ::   3. Si no, busca un rdpwrap.ini actualizado en las fuentes publicas.
 ::   4. Si ninguna la tiene: sale con codigo 7 (la tarea reintenta en cada arranque).
-::      Con /finder genera los offsets con RDPWrapOffsetFinder (llccd) usando los
-::      simbolos publicos de Microsoft y los agrega al ini (con backup).
+::      Con /finder genera los offsets con RDPWrapOffsetFinder (llccd) y los agrega
+::      al ini (con backup). MUD Control lo trae incluido en engine\OffsetFinder; solo
+::      se descarga si falta. Si la version con simbolos falla (sin Internet), prueba
+::      la version _nosymbol.
 ::   5. Asegura RDP habilitado y UNA sesion por usuario (varias personas distintas a
 ::      la vez, pero cada cuenta solo una vez), reinicia TermService y verifica.
-::  Log: C:\Program Files\RDP Wrapper\fix-rdpwrap.log
+::  Log: fix-rdpwrap.log en la carpeta del motor
 ::  NOTA: reiniciar TermService desconecta las sesiones RDP abiertas (se reconectan).
 :: ============================================================================
 setlocal
@@ -48,7 +52,11 @@ $Force  = $opt -match '/force'
 $Tarea  = $opt -match '/tarea'
 $Finder = $opt -match '/finder'
 
-$Dir     = Join-Path $env:ProgramFiles 'RDP Wrapper'
+# Carpeta del motor: la de la DLL que carga TermService (lee rdpwrap.ini junto a si misma).
+$svcDll  = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters').ServiceDll)
+$Mud     = $svcDll -match '(?i)\\mudwrap\.dll$'
+$Dir     = if ($svcDll -match '(?i)\\(mudwrap|rdpwrap)\.dll$') { Split-Path -Parent $svcDll } else { Join-Path $env:ProgramFiles 'RDP Wrapper' }
+$TaskName = if ($Mud) { 'MUD Control AutoFix' } else { 'RDPWrap-AutoFix' }
 $Ini     = Join-Path $Dir 'rdpwrap.ini'
 $Log     = Join-Path $Dir 'fix-rdpwrap.log'
 $Tools   = Join-Path $Dir 'OffsetFinder'
@@ -94,22 +102,22 @@ try {
     Log '=== Inicio fix-rdpwrap ===' 'Cyan'
 
     # --- 0. Pre-requisitos -----------------------------------------------------
-    if (-not (Test-Path $Ini)) { Log "No existe $Ini. RDP Wrapper no esta instalado." 'Red'; exit 2 }
-    $svcDll = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters').ServiceDll
-    if ($svcDll -notmatch 'rdpwrap\.dll') {
-        Log "TermService no carga rdpwrap.dll (ServiceDll=$svcDll). Reinstale con: RDPWInst.exe -i -o" 'Red'; exit 3
+    if (-not (Test-Path $Ini)) { Log "No existe $Ini. El motor de multisesion no esta instalado (MUD Control > Instalar)." 'Red'; exit 2 }
+    if ($svcDll -notmatch '(?i)\\(mudwrap|rdpwrap)\.dll$') {
+        Log "TermService no carga el motor de multisesion (ServiceDll=$svcDll). Reinstale desde MUD Control." 'Red'; exit 3
     }
-    # Guardar una copia de este script junto a RDP Wrapper
+    Log "Motor: $(if ($Mud) { 'MUD Control (integrado)' } else { 'RDP Wrapper' }) en $Dir"
+    # Guardar una copia de este script junto al motor
     $selfDst = Join-Path $Dir 'fix-rdpwrap.bat'
     if ($env:RDPFIX_SELF -and ($env:RDPFIX_SELF -ne $selfDst)) { Copy-Item $env:RDPFIX_SELF $selfDst -Force; Log "Script copiado a $selfDst" }
 
     # Tarea programada (se registra aunque hoy no haya datos para esta version)
     if ($Tarea) {
-        $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$selfDst`" /silent"
+        $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$selfDst`" /silent /finder"
         $trg = New-ScheduledTaskTrigger -AtStartup; $trg.Delay = 'PT2M'
         $trg2 = New-ScheduledTaskTrigger -Daily -At '07:00'
-        Register-ScheduledTask -TaskName 'RDPWrap-AutoFix' -Action $act -Trigger @($trg, $trg2) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
-        Log "Tarea programada 'RDPWrap-AutoFix' registrada (al iniciar Windows +2 min y diaria 07:00)." 'Green'
+        Register-ScheduledTask -TaskName $TaskName -Action $act -Trigger @($trg, $trg2) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+        Log "Tarea programada '$TaskName' registrada (al iniciar Windows +2 min y diaria 07:00)." 'Green'
     }
 
     # --- 1. Version real de termsrv.dll ---------------------------------------
@@ -143,7 +151,7 @@ try {
         # --- 3. Generar offsets con RDPWrapOffsetFinder ------------------------
         if (-not $changed -and -not $Finder) {
             Log "Ninguna fuente publica soporta $ver todavia. RDP queda en 1 sesion hasta que se publique." 'Yellow'
-            Log 'La tarea RDPWrap-AutoFix reintentara en cada arranque. Opcion avanzada: fix-rdpwrap.bat /finder (ver LEEME).' 'Yellow'
+            Log "La tarea '$TaskName' reintentara en cada arranque. Opcion avanzada: fix-rdpwrap.bat /finder (ver LEEME)." 'Yellow'
             exit 7
         }
         if (-not $changed) {
@@ -242,7 +250,7 @@ try {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { Log "Puerto ${port}: escuchando" 'Green' } else { Log "Puerto ${port}: NO escucha" 'Red'; $ok = $false }
     if (Has-Section ([IO.File]::ReadAllText($Ini)) $ver) { Log "rdpwrap.ini: seccion [$ver] presente" 'Green' } else { Log "rdpwrap.ini: falta [$ver]" 'Red'; $ok = $false }
 
-    if ($ok) { Log '=== RDP Wrapper OK: multisesion habilitada ===' 'Green'; exit 0 }
+    if ($ok) { Log '=== Multisesion habilitada ===' 'Green'; exit 0 }
     else     { Log '=== Terminado con problemas, revise el log ===' 'Red'; exit 1 }
 } catch {
     Log "ERROR: $($_.Exception.Message)" 'Red'; exit 9

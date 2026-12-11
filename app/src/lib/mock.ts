@@ -46,7 +46,7 @@ function status(): Status {
     accessCount: access.length,
     technical: {
       termsrvVersion: '10.0.26100.9818', iniSupported: !broken, windowsVersion: 'Windows 11 Pro 25H2',
-      serviceRunning: true, wrapperLoaded: true, profile: 'Oficina central',
+      serviceRunning: true, wrapperLoaded: true, engine: 'mud', profile: 'Oficina central',
       port: spec.port, nla: spec.nla, firewallPrivate: spec.firewallPrivate, firewallPublic: spec.firewallPublic, shadow: spec.shadow,
     },
   }

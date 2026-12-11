@@ -1,6 +1,7 @@
 // Tipos compartidos entre la interfaz y el backend (src-tauri/src/model.rs).
 
 export type Health = 'ok' | 'broken' | 'not_installed' | 'unknown'
+export type Engine = 'mud' | 'legacy' | 'none'
 
 export interface Status {
   health: Health
@@ -20,6 +21,8 @@ export interface Technical {
   windowsVersion: string
   serviceRunning: boolean
   wrapperLoaded: boolean
+  /** Motor de multisesion en uso: 'mud' = integrado (2.3.0+), 'legacy' = RDP Wrapper aparte, 'none' = sin motor */
+  engine?: Engine
   profile: string
   port: number
   nla: boolean

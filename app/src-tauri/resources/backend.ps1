@@ -13,8 +13,16 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Res      = Split-Path -Parent $MyInvocation.MyCommand.Path          # recursos de la app
 $Scripts  = Join-Path $Res 'scripts'
-$Wrapper  = Join-Path $env:ProgramFiles 'RDP Wrapper'
-$WrapIni  = Join-Path $Wrapper 'rdpwrap.ini'
+# Motor de multisesion integrado (desde 2.3.0). Vive fuera de los archivos que instala
+# y borra el instalador de la app, para que una actualizacion de MUD Control nunca
+# toque la DLL que esta cargada en TermService.
+$Engine    = Join-Path $env:ProgramFiles 'MUD Control\engine'
+$EngineReg = '%ProgramFiles%\MUD Control\engine\mudwrap.dll'
+$EngineZip = Join-Path $Res 'engine\engine.zip'
+$Legacy    = Join-Path $env:ProgramFiles 'RDP Wrapper'               # instalaciones anteriores a 2.3.0
+$KSVC      = 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters'
+$FixTask   = 'MUD Control AutoFix'
+$OldTasks  = 'RDPWrap-AutoFix', 'RDP Wrapper Autoupdate'
 $Data     = Join-Path $env:ProgramData 'MUD Control'
 $Backups  = Join-Path $Data 'backups'
 $Profiles = Join-Path $Data 'profiles'
@@ -61,12 +69,169 @@ function RunBat([string]$name, [string]$argLine) {
     TLog "$name -> $($p.ExitCode)"
     return $p.ExitCode
 }
-function RestartRdp {
+function StopRdp {
     cmd /c 'net stop UmRdpService /y >nul 2>&1'
     cmd /c 'net stop TermService /y >nul 2>&1'
     Start-Sleep -Seconds 2
+    # Si TermService no se detuvo, terminar su svchost solo si no comparte proceso con otros servicios.
+    $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
+    if ($svc.ProcessId) {
+        $shared = @(Get-CimInstance Win32_Service -Filter "ProcessId=$($svc.ProcessId)" | Where-Object { $_.Name -ne 'TermService' })
+        if ($shared) { TLog "TermService comparte proceso con: $($shared.Name -join ', '); no se termina el proceso" }
+        else { Stop-Process -Id $svc.ProcessId -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; TLog "svchost de TermService terminado (pid $($svc.ProcessId))" }
+    }
+}
+function StartRdp {
     cmd /c 'net start TermService >nul 2>&1'
     cmd /c 'net start UmRdpService >nul 2>&1'
+    Start-Sleep -Seconds 2
+}
+function RestartRdp { StopRdp; StartRdp }
+
+# ------------------------------------------------------------ motor integrado
+function ServiceDll { [Environment]::ExpandEnvironmentVariables([string](RegVal $KSVC ServiceDll '')) }
+# 'mud' = motor de MUD Control, 'legacy' = RDP Wrapper instalado aparte, 'none' = Windows original.
+function EngineKind {
+    $d = ServiceDll
+    if ($d -match '(?i)\\mudwrap\.dll$') { 'mud' } elseif ($d -match '(?i)\\rdpwrap\.dll$') { 'legacy' } else { 'none' }
+}
+# Carpeta del motor en uso (la DLL lee rdpwrap.ini junto a si misma).
+function WrapDir { if ((EngineKind) -eq 'none') { $Engine } else { Split-Path -Parent (ServiceDll) } }
+function WrapIni { Join-Path (WrapDir) 'rdpwrap.ini' }
+
+function IniSectionNames([string]$text) { [regex]::Matches($text, '(?m)^\[([^\]\r\n]+)\]') | ForEach-Object { $_.Groups[1].Value } }
+function IniSectionBlock([string]$text, [string]$name) { [regex]::Match($text, '(?ms)^\[' + [regex]::Escape($name) + '\][^\r\n]*\r?\n.*?(?=^\[|\z)').Value }
+# Devuelve $base mas las secciones de version de $extra que $base no tiene
+# (p. ej. offsets generados en este equipo), para no perderlas nunca.
+function MergeIni([string]$base, [string]$extra) {
+    $have = @(IniSectionNames $base)
+    $add = @(IniSectionNames $extra | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+(-SLInit)?$' -and $have -notcontains $_ })
+    if (-not $add) { return $base }
+    $blocks = ($add | ForEach-Object { (IniSectionBlock $extra $_).TrimEnd() }) -join "`r`n`r`n"
+    $base.TrimEnd() + "`r`n`r`n; --- Secciones locales conservadas por MUD Control ---`r`n" + $blocks + "`r`n"
+}
+function ReadText([string]$p) { if (Test-Path $p) { [IO.File]::ReadAllText($p) } else { '' } }
+
+# Lo mismo que hacia RDPWInst.exe -i, sin depender de el.
+function ConcurrentRegistry {
+    SetDword $KTS fDenyTSConnections 0
+    SetDword "$KTS\Licensing Core" EnableConcurrentSessions 1
+    SetDword 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AllowMultipleTSSessions 1
+    $add = "$KTS\AddIns"
+    if (-not (Test-Path $add)) {
+        New-Item "$add\Clip Redirector" -Force | Out-Null; Set-ItemProperty "$add\Clip Redirector" Name 'RDPClip'; SetDword "$add\Clip Redirector" Type 3
+        New-Item "$add\DND Redirector" -Force | Out-Null;  Set-ItemProperty "$add\DND Redirector" Name 'RDPDND';   SetDword "$add\DND Redirector" Type 3
+        New-Item "$add\Dynamic VC" -Force | Out-Null;      SetDword "$add\Dynamic VC" Type -1
+    }
+    foreach ($s in 'CertPropSvc', 'SessionEnv') {
+        $c = Get-CimInstance Win32_Service -Filter "Name='$s'" -ErrorAction SilentlyContinue
+        if ($c -and $c.StartMode -eq 'Disabled') { Set-Service $s -StartupType Manual }
+    }
+    Set-Service TermService -StartupType Automatic
+    EnforceSingleSession
+}
+function SetServiceDll([string]$value) {
+    cmd /c "reg add `"HKLM\SYSTEM\CurrentControlSet\Services\TermService\Parameters`" /v ServiceDll /t REG_EXPAND_SZ /d `"$value`" /f >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo configurar ServiceDll ($value)" }
+    TLog "ServiceDll = $value"
+}
+function RegisterFixTask {
+    foreach ($t in $OldTasks) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    $bat = Join-Path $Engine 'fix-rdpwrap.bat'
+    $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$bat`" /silent /finder"
+    $trg = New-ScheduledTaskTrigger -AtStartup; $trg.Delay = 'PT2M'
+    $trg2 = New-ScheduledTaskTrigger -Daily -At '07:00'
+    Register-ScheduledTask -TaskName $FixTask -Action $act -Trigger @($trg, $trg2) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+    if (-not (Settings).autoFix) { Disable-ScheduledTask -TaskName $FixTask | Out-Null }
+}
+function FixTaskObj { foreach ($t in @($FixTask) + $OldTasks) { $o = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue; if ($o) { return $o } } }
+function FirewallRules([int]$port) {
+    if (-not (Get-NetFirewallRule -DisplayName 'RDP Wrapper TCP' -ErrorAction SilentlyContinue)) {
+        foreach ($proto in 'TCP', 'UDP') {
+            New-NetFirewallRule -DisplayName "RDP Wrapper $proto" -Direction Inbound -Protocol $proto -LocalPort $port -Action Allow -Profile 'Domain,Private' | Out-Null
+        }
+        TLog "Firewall: reglas creadas para el puerto $port (dominio y privada)"
+    }
+    # RDPWInst creaba "Remote Desktop" abierta en TODOS los perfiles (incluida la red publica).
+    Get-NetFirewallRule -DisplayName 'Remote Desktop' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+}
+# Quita el RDP Wrapper instalado aparte (cuando TermService ya no usa su DLL).
+function RemoveLegacy {
+    if (-not (Test-Path $Legacy)) { return }
+    $keep = Join-Path $Data 'rdp-wrapper-anterior'
+    New-Item -ItemType Directory -Path $keep -Force | Out-Null
+    Get-ChildItem $Legacy -File | Where-Object { $_.Name -match '\.(log|ini|txt)$|\.ini\.bak' } | Copy-Item -Destination $keep -Force
+    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '(?i)^RDP ?Wrap' } | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+    try { Remove-Item $Legacy -Recurse -Force -ErrorAction Stop; TLog "RDP Wrapper anterior eliminado ($Legacy); logs en $keep" }
+    catch { TLog "No se pudo borrar ${Legacy}: $($_.Exception.Message)" }
+    try { Remove-MpPreference -ExclusionPath $Legacy -ErrorAction Stop } catch {}
+}
+function RunFixScript([string]$argLine) {
+    $rc = RunBat 'fix-rdpwrap.bat' $argLine
+    if ($rc -eq 8) { Activity 'error' 'Microsoft Defender bloqueó el generador de offsets.' 'finder_blocked' }
+    return $rc
+}
+# Instala (o reinstala) el motor integrado. Si encuentra un RDP Wrapper aparte, lo reemplaza
+# conservando los offsets que ya funcionaban.
+function InstallEngine {
+    if (-not (Test-Path $EngineZip)) { throw "Falta $EngineZip. Reinstale MUD Control." }
+    $kind = EngineKind
+    $oldIni = if ($kind -ne 'none') { WrapIni } else { $null }
+    $oldDll = [string](RegVal $KSVC ServiceDll '')                      # sin expandir, para volver atras
+    TLog "Instalando motor (antes: $kind, ServiceDll=$oldDll)"
+    New-Item -ItemType Directory -Path $Engine -Force | Out-Null
+    try { Add-MpPreference -ExclusionPath $Engine -ErrorAction Stop } catch { TLog "Exclusion de Defender: $($_.Exception.Message)" }
+    # Se extrae dentro de la carpeta excluida: en %TEMP% Defender puede borrar la DLL.
+    $tmp = Join-Path $Engine '.staging'
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive -Path $EngineZip -DestinationPath $tmp -Force
+    if (-not (Test-Path (Join-Path $tmp 'mudwrap.dll'))) { Remove-Item $tmp -Recurse -Force; throw 'engine.zip no contiene mudwrap.dll (¿lo borró el antivirus?)' }
+    # INI: el de la app + secciones locales del motor actual y del anterior.
+    $ini = ReadText (Join-Path $tmp 'rdpwrap.ini')
+    foreach ($src in @($oldIni, (Join-Path $Engine 'rdpwrap.ini')) | Select-Object -Unique) { if ($src) { $ini = MergeIni $ini (ReadText $src) } }
+
+    StopRdp                                                   # libera la DLL en uso
+    try {
+        Get-ChildItem $tmp -Recurse -File | Where-Object { $_.Name -ne 'rdpwrap.ini' } | ForEach-Object {
+            $dst = Join-Path $Engine $_.FullName.Substring($tmp.Length + 1)
+            New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
+            Copy-Item $_.FullName $dst -Force
+        }
+        [IO.File]::WriteAllText((Join-Path $Engine 'rdpwrap.ini'), $ini, $Utf8)
+        Copy-Item (Join-Path $Scripts 'fix-rdpwrap.bat') (Join-Path $Engine 'fix-rdpwrap.bat') -Force
+        # Nunca apuntar TermService a una DLL que no esta: el equipo se quedaria sin Escritorio remoto.
+        if (-not (Test-Path (Join-Path $Engine 'mudwrap.dll'))) { throw 'mudwrap.dll no quedó en la carpeta del motor (¿antivirus?). No se cambió nada.' }
+        SetServiceDll $EngineReg
+        ConcurrentRegistry
+    } finally {
+        StartRdp                                              # aunque algo falle, que el servicio vuelva
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ((Get-Service TermService).Status -ne 'Running') {
+        # El servicio no arranca con el motor nuevo: volver a la DLL anterior para no dejar el equipo sin acceso.
+        TLog 'TermService no arranco con mudwrap.dll; se vuelve a la configuracion anterior'
+        SetServiceDll $(if ($oldDll) { $oldDll } else { '%SystemRoot%\System32\termsrv.dll' })
+        StartRdp
+        throw 'El servicio de Escritorio remoto no arrancó con el motor nuevo. Se volvió a la configuración anterior.'
+    }
+    FirewallRules ([int](RegVal $KTCP PortNumber 3389))
+    RegisterFixTask
+    if ($kind -eq 'legacy') { RemoveLegacy }
+    # Offsets para la termsrv.dll actual (INI de la app -> fuentes publicas -> generador local).
+    $rc = RunFixScript '/silent /finder'
+    TLog "Motor instalado; fix-rdpwrap -> $rc"
+    return [ordered]@{ migrated = ($kind -eq 'legacy'); fixCode = $rc }
+}
+function UninstallEngine {
+    SetServiceDll '%SystemRoot%\System32\termsrv.dll'
+    foreach ($t in @($FixTask) + $OldTasks) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    RestartRdp
+    foreach ($d in $Engine, $Legacy) {
+        if (Test-Path $d) {
+            try { Remove-Item $d -Recurse -Force -ErrorAction Stop } catch { TLog "No se pudo borrar ${d}: $($_.Exception.Message)" }
+            try { Remove-MpPreference -ExclusionPath $d -ErrorAction Stop } catch {}
+        }
+    }
 }
 function Settings {
     $s = [ordered]@{ autoFix = $true; notify = $true; autoUpdateApp = $true; profile = 'Predeterminado' }
@@ -203,7 +368,7 @@ function ApplySpecialist($c) {
 function CurrentProfile([string]$name) {
     $c = Specialist
     $fw = @(); if ($c.firewallPrivate) { $fw += 'Domain', 'Private' }; if ($c.firewallPublic) { $fw += 'Public' }
-    $task = Get-ScheduledTask -TaskName 'RDPWrap-AutoFix' -ErrorAction SilentlyContinue
+    $task = FixTaskObj
     [ordered]@{
         Nombre = $name; Puerto = $c.port; MaxSesiones = $c.maxSessions; NLA = [int]$c.nla; Shadow = [int]$c.shadow
         UsuariosRDP = @(AccessList | ForEach-Object { $_.name }); TareaAutoFix = [bool]($task -and $task.State -ne 'Disabled')
@@ -229,7 +394,8 @@ function NewBackup([string]$reason, [string]$key = '', [hashtable]$params = @{})
     $id = (Get-Date).ToString('yyyyMMdd-HHmmss')
     $dir = Join-Path $Backups $id
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    if (Test-Path $WrapIni) { Copy-Item $WrapIni (Join-Path $dir 'rdpwrap.ini') }
+    $ini = WrapIni
+    if (Test-Path $ini) { Copy-Item $ini (Join-Path $dir 'rdpwrap.ini') }
     cmd /c "reg export `"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`" `"$dir\terminal-server.reg`" /y >nul 2>&1"
     cmd /c "reg export `"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`" `"$dir\politicas.reg`" /y >nul 2>&1"
     [IO.File]::WriteAllText((Join-Path $dir 'perfil.json'), ((CurrentProfile (Settings).profile) | ConvertTo-Json), $Utf8)
@@ -248,10 +414,10 @@ function BackupList {
 
 # --------------------------------------------------------------------- estado
 function Status {
-    $svcDll = RegVal 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters' ServiceDll ''
-    $loaded = $svcDll -match 'rdpwrap\.dll'
+    $engine = EngineKind
+    $loaded = $engine -ne 'none'
     $ver = TermsrvVer
-    $iniOk = IniHas $WrapIni $ver
+    $iniOk = IniHas (WrapIni) $ver
     $svc = (Get-Service TermService).Status -eq 'Running'
     $health = if (-not $loaded) { 'not_installed' } elseif ($iniOk -and $svc) { 'ok' } else { 'broken' }
     $paused = RegVal $KUX PauseUpdatesExpiryTime $null
@@ -270,7 +436,7 @@ function Status {
         technical = [ordered]@{
             termsrvVersion = $ver; iniSupported = $iniOk
             windowsVersion = "$(($cv.ProductName -replace 'Windows 10','Windows 11')) $($cv.DisplayVersion)"
-            serviceRunning = $svc; wrapperLoaded = $loaded; profile = (Settings).profile
+            serviceRunning = $svc; wrapperLoaded = $loaded; engine = $engine; profile = (Settings).profile
             port = $c.port; nla = $c.nla; firewallPrivate = $c.firewallPrivate; firewallPublic = $c.firewallPublic; shadow = $c.shadow
         }
     }
@@ -279,22 +445,25 @@ function Status {
 # ------------------------------------------------------------------- reparar
 function Fix {
     Step 'check'
-    if (-not (Test-Path $WrapIni)) { throw 'RDP Wrapper no esta instalado.' }
+    $kind = EngineKind
+    $ini = WrapIni
+    if ($kind -eq 'none' -or -not (Test-Path $ini)) { throw 'El motor de multisesión no está instalado. Use Instalar.' }
     $ver = TermsrvVer
     Step 'search'
-    # Primero los datos que trae la app (sin Internet); fix-rdpwrap busca en linea solo si hace falta.
+    # Orden: datos que trae la app (sin Internet) -> fuentes publicas -> generador local (/finder).
     $bundled = Join-Path $Res 'rdpwrap.ini'
-    $needBundled = (-not (IniHas $WrapIni $ver)) -and (IniHas $bundled $ver)
+    $needBundled = (-not (IniHas $ini $ver)) -and (IniHas $bundled $ver)
     Step 'backup'
     NewBackup 'Antes de arreglar las conexiones' 'fix' | Out-Null
     Activity 'backup' 'Se guardó una copia de seguridad antes de arreglar' 'fix_backup'
     Step 'apply'
-    if ($needBundled) { Copy-Item $bundled $WrapIni -Force; TLog "INI de la app aplicado para $ver" }
-    $rc = RunBat 'fix-rdpwrap.bat' '/silent'
+    if ($needBundled) { [IO.File]::WriteAllText($ini, (MergeIni (ReadText $bundled) (ReadText $ini)), $Utf8); TLog "INI de la app aplicado para $ver" }
+    $rc = RunFixScript '/silent /finder'
     Step 'verify'
     $ok = ($rc -eq 0)
     if ($ok) { Activity 'ok' 'Las conexiones múltiples volvieron a funcionar' 'fix_ok' }
-    elseif ($rc -eq 7) { Activity 'warning' 'Todavía no hay solución para esta versión de Windows. Se volverá a intentar solo.' 'fix_pending' }
+    elseif ($rc -eq 8) { }   # ya registrado como finder_blocked
+    elseif ($rc -in 4, 5, 6, 7) { Activity 'warning' 'Todavía no hay solución para esta versión de Windows. Se volverá a intentar solo.' 'fix_pending' }
     else { Activity 'error' "No se pudo arreglar (código $rc)" 'fix_error' @{ code = "$rc" } }
     return $ok
 }
@@ -304,7 +473,7 @@ function SupportReport {
     $tmp = Join-Path $env:TEMP $name
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     (Status | ConvertTo-Json -Depth 5) | Set-Content (Join-Path $tmp 'estado.json') -Encoding UTF8
-    foreach ($f in $WrapIni, (Join-Path $Wrapper 'fix-rdpwrap.log'), $TechLog, $ActLog, "$env:SystemRoot\Logs\kit-rdpwrapper.log") {
+    foreach ($f in (WrapIni), (Join-Path (WrapDir) 'fix-rdpwrap.log'), $TechLog, $ActLog, "$env:SystemRoot\Logs\kit-rdpwrapper.log") {
         if (Test-Path $f) { Copy-Item $f $tmp }
     }
     qwinsta 2>&1 | Out-File (Join-Path $tmp 'sesiones.txt') -Encoding UTF8
@@ -323,12 +492,6 @@ function Out-Result($data) {
          else { ConvertTo-Json -InputObject $data -Depth 8 -Compress }
     if ([string]::IsNullOrEmpty($d)) { $d = 'null' }
     [Console]::Out.WriteLine('{"ok":true,"data":' + $d + '}')
-}
-function RunKit([string]$accion) {
-    $kit = Join-Path $Res 'kit\kit.ps1'
-    $p = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$kit`" -Accion $accion -Auto" -Wait -PassThru -WindowStyle Hidden
-    TLog "kit.ps1 -Accion $accion -> $($p.ExitCode)"
-    if ($p.ExitCode -ne 0) { throw "kit.ps1 termino con codigo $($p.ExitCode)" }
 }
 try {
     TLog "args=$ArgsJson"
@@ -359,7 +522,7 @@ try {
         'save_settings'     {
             $s = Settings; foreach ($k in 'autoFix', 'notify', 'autoUpdateApp') { $s[$k] = [bool]$A.settings.$k }; SaveSettings $s
             if ($null -ne $A.settings.startWithWindows -and [bool]$A.settings.startWithWindows -ne (AutoStartOn)) { SetAutoStart ([bool]$A.settings.startWithWindows) }
-            $t = Get-ScheduledTask -TaskName 'RDPWrap-AutoFix' -ErrorAction SilentlyContinue
+            $t = FixTaskObj
             if ($t) { if ($s.autoFix) { $t | Enable-ScheduledTask | Out-Null } else { $t | Disable-ScheduledTask | Out-Null } }
             $null
         }
@@ -374,7 +537,9 @@ try {
             $dir = Join-Path $Backups ([string]$A.id)
             if (-not (Test-Path (Join-Path $dir 'meta.json'))) { throw "No existe la copia $($A.id)" }
             NewBackup 'Antes de volver a una copia' 'before_restore' | Out-Null
-            if (Test-Path "$dir\rdpwrap.ini") { Copy-Item "$dir\rdpwrap.ini" $WrapIni -Force }
+            # Nunca perder offsets que hoy funcionan: al INI de la copia se le suman las secciones actuales que no tenga.
+            $ini = WrapIni
+            if ((Test-Path "$dir\rdpwrap.ini") -and (Test-Path $ini)) { [IO.File]::WriteAllText($ini, (MergeIni (ReadText "$dir\rdpwrap.ini") (ReadText $ini)), $Utf8) }
             foreach ($r in 'terminal-server.reg', 'politicas.reg') { if (Test-Path "$dir\$r") { cmd /c "reg import `"$dir\$r`" >nul 2>&1" } }
             if (Test-Path "$dir\perfil.json") { ApplyProfile (Get-Content "$dir\perfil.json" -Raw | ConvertFrom-Json) | Out-Null }
             EnforceSingleSession; RestartRdp
@@ -436,8 +601,15 @@ try {
         'generate_offsets'  { NewBackup 'Antes de generar offsets' 'before_offsets' | Out-Null; $rc = RunBat 'fix-rdpwrap.bat' '/finder /silent'; if ($rc -eq 8) { throw 'Microsoft Defender bloqueó el generador de offsets.' }; Activity 'update' 'Se generaron offsets en este equipo' 'offsets'; ($rc -eq 0) }
         'repair_windows_update' { $rc = RunBat 'reparar-windowsupdate.bat' '/auto'; Activity 'update' 'Se reparó Windows Update' 'wu'; $null }
         'open_logs'         { Start-Process explorer.exe $Data; $null }
-        'reinstall'         { NewBackup 'Antes de reinstalar' 'before_reinstall' | Out-Null; RunKit 1; EnforceSingleSession; Activity 'update' 'Se reinstaló RDP Wrapper' 'reinstall'; $null }
-        'uninstall'         { NewBackup 'Antes de desinstalar' 'before_uninstall' | Out-Null; RunKit 5; Activity 'warning' 'Se desinstaló RDP Wrapper: solo puede entrar una persona' 'uninstall'; $null }
+        'reinstall'         {
+            NewBackup 'Antes de reinstalar' 'before_reinstall' | Out-Null
+            $r = InstallEngine
+            if ($r.migrated) { Activity 'update' 'RDP Wrapper se reemplazó por el motor integrado de MUD Control' 'engine_migrated' }
+            else { Activity 'update' 'Se reinstaló el motor de multisesión' 'reinstall' }
+            if ($r.fixCode -in 4, 5, 6, 7) { Activity 'warning' 'Todavía no hay solución para esta versión de Windows. Se volverá a intentar solo.' 'fix_pending' }
+            $null
+        }
+        'uninstall'         { NewBackup 'Antes de desinstalar' 'before_uninstall' | Out-Null; UninstallEngine; Activity 'warning' 'Se desinstaló el motor de multisesión: solo puede entrar una persona' 'uninstall'; $null }
         default             { throw "Accion desconocida: $Action" }
     }
     Out-Result $result
