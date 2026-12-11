@@ -103,7 +103,8 @@ MUD Control checks GitHub releases for new versions at startup and every 6 hours
 **Settings → Update MUD Control automatically** on, it installs the update by itself when nobody
 is connected; otherwise it lets you know, and you update with **Settings → Check for updates →
 Update now** (also from the tray icon). Every version is signed, and the app rejects any file
-without that signature. Installs older than 2.2.0 need one manual update.
+without that signature. Version 2.3.0 is signed with a new key, so installs older than 2.3.0
+need one manual update to 2.3.0; after that they update on their own again.
 
 ## Offline
 
@@ -249,7 +250,8 @@ MUD Control busca versiones nuevas en las releases de GitHub al abrirse y cada 6
 Con **Ajustes → Actualizar MUD Control automáticamente** activado, la instala sola cuando no hay
 nadie conectado; si no, avisa y se actualiza con **Ajustes → Buscar actualizaciones → Actualizar ahora**
 (también desde el icono de la bandeja). Cada versión va firmada y la app rechaza cualquier archivo
-sin esa firma. Las instalaciones anteriores a la 2.2.0 deben actualizarse a mano una vez.
+sin esa firma. La 2.3.0 se firma con una clave nueva, así que las instalaciones anteriores a la
+2.3.0 deben actualizarse a mano una vez a la 2.3.0; desde ahí vuelven a actualizarse solas.
 
 ### Sin Internet
 
