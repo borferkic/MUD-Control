@@ -58,7 +58,8 @@ that limit, and adds what it lacks for everyday use:
 |---|---|
 | ![Settings](docs/screens/ajustes.png) | ![Specialist options](docs/screens/especialistas.png) |
 
-The app follows the Windows light or dark theme, uses the Synthwave '84 palette, and comes in
+The app follows the Windows light or dark theme. By default it uses a plain Windows-style look;
+**Settings → Theme → Neon** switches to the Synthwave '84 palette. It comes in
 **English and Spanish**: it uses the Windows language, and you can change it in **Settings → Language**.
 
 ## Installation
@@ -205,7 +206,8 @@ ampliarlo, y añade lo que le falta para el día a día:
 |---|---|
 | ![Ajustes](docs/screens/ajustes.png) | ![Especialistas](docs/screens/especialistas.png) |
 
-La app sigue el tema claro u oscuro de Windows, con la paleta Synthwave '84, y está en
+La app sigue el tema claro u oscuro de Windows. Por defecto usa un aspecto sobrio, estilo Windows;
+**Ajustes → Tema → Neón** cambia a la paleta Synthwave '84. Está en
 **español e inglés**: usa el idioma de Windows y se puede cambiar en **Ajustes → Idioma**.
 
 ### Instalación

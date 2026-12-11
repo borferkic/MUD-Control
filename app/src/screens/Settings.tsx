@@ -7,6 +7,7 @@ import { Button, Confirm, Heading, Row, Switch } from '../components/ui'
 import { api, inTauri, type UpdateInfo } from '../lib/backend'
 import { when } from '../lib/format'
 import { translateReason, useT, type LangPref } from '../lib/i18n'
+import { applyTheme, loadTheme, type Theme } from '../lib/theme'
 import type { Backup, Settings } from '../lib/types'
 import { useLoad } from '../lib/useLoad'
 import { Specialist } from './Specialist'
@@ -47,6 +48,7 @@ export function SettingsScreen() {
   const [backups, reloadBackups] = useLoad(api.backups)
   const [s, setS] = useState<Settings | null>(null)
   const [restore, setRestore] = useState<Backup | null>(null)
+  const [theme, setTheme] = useState<Theme>(loadTheme)
   const [spec, setSpec] = useState(!inTauri && location.search.includes('especialistas'))
   const [pause, setPause] = useState('')
   useEffect(() => { if (loaded) setS(loaded) }, [loaded])
@@ -92,6 +94,13 @@ export function SettingsScreen() {
             <option value="auto">{t('lang.auto')}</option>
             <option value="es">{t('lang.es')}</option>
             <option value="en">{t('lang.en')}</option>
+          </select>
+        </Row>
+        <Row title={t('set.theme')}>
+          <select className="field" value={theme} aria-label={t('set.theme')}
+            onChange={e => { const v = e.target.value as Theme; applyTheme(v); setTheme(v) }}>
+            <option value="system">{t('theme.system')}</option>
+            <option value="neon">{t('theme.neon')}</option>
           </select>
         </Row>
         <Row title={t('set.help')} hint={t('set.helpSub')}>

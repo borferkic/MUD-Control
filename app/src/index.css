@@ -1,25 +1,43 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
-   Paleta Synthwave '84. Oscuro = tema original; claro = variante adaptada.
-   La app sigue siempre el tema de Windows (prefers-color-scheme), sin selector.
+   Temas (data-theme en <html>, ver lib/theme.ts). Los dos siguen el modo claro u
+   oscuro de Windows (prefers-color-scheme).
+   - system (por defecto): grises neutros y azul de Windows, sin brillos.
+   - neon: paleta Synthwave '84. Oscuro = tema original; claro = variante adaptada.
    --------------------------------------------------------------------------- */
 :root {
+  --bg: #202020; --side: #1b1b1b; --card: #2b2b2b; --line: #3d3d3d;
+  --fg: #ffffff; --mu: #a6a6a6; --ac: #4cc2ff; --on: #000000; --logo: #4cc2ff;
+  --ok: #6ccb5f; --wa: #e8c34a; --er: #ff99a4;
+  --pink: #e3a1c8; --cyan: #4cc2ff; --green: #6ccb5f; --yellow: #e8c34a; --orange: #f2a372; --purple: #b9a6ec;
+  --glow: none; --logo-glow: none;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f3f3f3; --side: #ebebeb; --card: #ffffff; --line: #e0e0e0;
+    --fg: #1b1b1b; --mu: #616161; --ac: #005fb8; --on: #ffffff; --logo: #005fb8;
+    --ok: #0f7b0f; --wa: #8a6100; --er: #c42b1c;
+    --pink: #a83a7c; --cyan: #005fb8; --green: #0f7b0f; --yellow: #8a6100; --orange: #b4501a; --purple: #6b4fbb;
+    color-scheme: light;
+  }
+}
+:root[data-theme="neon"] {
   --bg: #262335; --side: #1e1a2b; --card: #2a2139; --line: #3b2f5c;
   --fg: #ffffff; --mu: #a59ccf; --ac: #ff7edb; --on: #262335; --logo: #36f9f6;
   --ok: #72f1b8; --wa: #fede5d; --er: #fe4450;
   --pink: #ff7edb; --cyan: #36f9f6; --green: #72f1b8; --yellow: #fede5d; --orange: #f97e72; --purple: #b893ce;
   --glow: 0 0 10px color-mix(in srgb, var(--ac) 40%, transparent);
-  color-scheme: dark;
+  --logo-glow: drop-shadow(0 0 4px color-mix(in srgb, var(--logo) 70%, transparent));
 }
 @media (prefers-color-scheme: light) {
-  :root {
+  :root[data-theme="neon"] {
     --bg: #f7f1fc; --side: #efe5f8; --card: #ffffff; --line: #e2d3f1;
     --fg: #2a2139; --mu: #6f6290; --ac: #c2188a; --on: #ffffff; --logo: #0a8f9b;
     --ok: #1b8a5a; --wa: #9a7300; --er: #d42f3f;
     --pink: #c2188a; --cyan: #0a8f9b; --green: #1b8a5a; --yellow: #9a7300; --orange: #c8553f; --purple: #8c5bb5;
     --glow: none;
-    color-scheme: light;
   }
 }
 
@@ -56,8 +74,8 @@ input, select { user-select: text; }
   .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--k, var(--fg)) 18%, transparent); }
   .btn:disabled { opacity: .55; cursor: default; }
   .btn svg { width: 15px; height: 15px; }
-  .btn-lit { background: color-mix(in srgb, var(--k) 26%, transparent); border-color: var(--k); box-shadow: 0 0 12px color-mix(in srgb, var(--k) 60%, transparent); }
-  @media (prefers-color-scheme: light) { .btn-lit { box-shadow: 0 0 0 2px color-mix(in srgb, var(--k) 30%, transparent); } }
+  .btn-lit { background: color-mix(in srgb, var(--k) 26%, transparent); border-color: var(--k); box-shadow: 0 0 0 2px color-mix(in srgb, var(--k) 30%, transparent); }
+  @media (prefers-color-scheme: dark) { [data-theme="neon"] .btn-lit { box-shadow: 0 0 12px color-mix(in srgb, var(--k) 60%, transparent); } }
   .btn-primary {
     height: 36px; min-width: 140px; font-weight: 600; border: none;
     background: var(--ac); color: var(--on); box-shadow: var(--glow);
